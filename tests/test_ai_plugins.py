@@ -508,10 +508,31 @@ class SecondScene(InteractiveScene):
             spec = parse_image(path)
             self.assertEqual([obj.type for obj in spec.objects], ["circle", "square"])
             self.assertEqual(spec.objects[0].properties["color"], "RED")
-            self.assertEqual(spec.objects[0].properties["position"], "LEFT")
+            self.assertLess(spec.objects[0].properties["position"][0], 0)
             self.assertEqual(spec.objects[1].properties["color"], "BLUE")
-            self.assertEqual(spec.objects[1].properties["position"], "RIGHT")
-            ast.parse(generate_code(spec))
+            self.assertGreater(spec.objects[1].properties["position"][0], 0)
+            self.assertGreater(spec.objects[0].properties["width"], 0)
+            source = generate_code(spec)
+            self.assertIn(".move_to(np.array([", source)
+            self.assertIn(".set_width(", source)
+            ast.parse(source)
+
+    def test_image_coordinates_preserve_distinct_positions(self):
+        import cv2
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as directory:
+            image = np.full((400, 800, 3), 255, dtype=np.uint8)
+            cv2.circle(image, (180, 300), 45, (0, 0, 255), thickness=-1)
+            cv2.circle(image, (620, 300), 70, (255, 0, 0), thickness=-1)
+            path = Path(directory, "two-circles.png")
+            cv2.imwrite(str(path), image)
+            spec = parse_image(path)
+            positions = [obj.properties["position"] for obj in spec.objects]
+            self.assertNotEqual(positions[0], positions[1])
+            self.assertLess(positions[0][0], positions[1][0])
+            widths = [obj.properties["width"] for obj in spec.objects]
+            self.assertLess(widths[0], widths[1])
 
 
 if __name__ == "__main__":

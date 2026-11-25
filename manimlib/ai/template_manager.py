@@ -52,9 +52,12 @@ def render_object(obj: SceneObject) -> str:
     color = obj.properties.get("color")
     if color is not None:
         expression += f".set_color({_constant(color, 'color')})"
+    width = obj.properties.get("width")
+    if width is not None:
+        expression += f".set_width({_bounded_number(width, 'width', 0.05, 20):g})"
     position = obj.properties.get("position")
     if position is not None:
-        expression += f".move_to({_constant(position, 'position')})"
+        expression += f".move_to({_position_expression(position)})"
     return f"        {obj.name} = {expression}"
 
 
@@ -127,6 +130,32 @@ def _positive_number(value: object, field_name: str) -> float:
     if number <= 0:
         raise ValueError(f"{field_name} must be positive")
     return number
+
+
+def _bounded_number(
+    value: object,
+    field_name: str,
+    minimum: float,
+    maximum: float,
+) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a number") from exc
+    if not minimum <= number <= maximum:
+        raise ValueError(f"{field_name} must be between {minimum:g} and {maximum:g}")
+    return number
+
+
+def _position_expression(value: object) -> str:
+    if isinstance(value, (list, tuple)):
+        if len(value) not in {2, 3}:
+            raise ValueError("Position coordinates require two or three numbers")
+        numbers = [_bounded_number(item, "position coordinate", -20, 20) for item in value]
+        if len(numbers) == 2:
+            numbers.append(0.0)
+        return "np.array([" + ", ".join(f"{item:g}" for item in numbers) + "])"
+    return _constant(value, "position")
 
 
 def _play(expression: str, parameters: dict[str, object]) -> str:

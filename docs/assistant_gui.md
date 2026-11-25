@@ -102,7 +102,9 @@ Ctrl+Z. Ambiguous or semantic changes are deliberately left for manual review.
 - Offline generation supports a deterministic subset; broader requests require
   a separately configured OpenAI-compatible provider.
 - Image recognition is intended for clear, non-overlapping circles, squares,
-  and triangles on a light background.
+  and triangles on a light background. Detected pixel centers are mapped to
+  continuous Manim coordinates and contour widths are preserved proportionally;
+  this avoids collapsing several objects onto the same LEFT/RIGHT/UP/DOWN anchor.
 - Interactive real-time preview uses ManimGL's external GPU window; rendered
   PNG and MP4 results are displayed inside Qt.
 - Static checks cover common unsafe and invalid patterns but are not a complete

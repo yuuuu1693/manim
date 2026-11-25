@@ -53,11 +53,11 @@ def parse_image(image_path: str | Path) -> SceneSpec:
         perimeter = cv2.arcLength(contour, True)
         polygon = cv2.approxPolyDP(contour, 0.035 * perimeter, True)
         sides = len(polygon)
+        _, _, box_width, box_height = cv2.boundingRect(polygon)
         object_type: str | None = None
         if sides == 3:
             object_type = "triangle"
         elif sides == 4:
-            _, _, box_width, box_height = cv2.boundingRect(polygon)
             ratio = box_width / max(box_height, 1)
             if 0.78 <= ratio <= 1.22:
                 object_type = "square"
@@ -76,6 +76,7 @@ def parse_image(image_path: str | Path) -> SceneSpec:
         counters[object_type] = counters.get(object_type, 0) + 1
         properties = {
             "position": _position(center_x, center_y, width, height),
+            "width": round(max(0.3, min(4.0, box_width / width * 12.0)), 3),
             "color": _contour_color(image, contour, cv2, np),
         }
         candidates.append(
@@ -96,14 +97,11 @@ def parse_image(image_path: str | Path) -> SceneSpec:
     return SceneSpec(objects, actions)
 
 
-def _position(x: int, y: int, width: int, height: int) -> str:
-    horizontal = (x - width / 2) / max(width / 2, 1)
-    vertical = (height / 2 - y) / max(height / 2, 1)
-    if abs(horizontal) < 0.2 and abs(vertical) < 0.2:
-        return "ORIGIN"
-    if abs(horizontal) >= abs(vertical):
-        return "RIGHT" if horizontal > 0 else "LEFT"
-    return "UP" if vertical > 0 else "DOWN"
+def _position(x: int, y: int, width: int, height: int) -> tuple[float, float, float]:
+    """Map image pixel centers to continuous Manim scene coordinates."""
+    scene_x = (x / max(width, 1) - 0.5) * 12.0
+    scene_y = (0.5 - y / max(height, 1)) * 7.0
+    return (round(scene_x, 3), round(scene_y, 3), 0.0)
 
 
 def _contour_color(image, contour, cv2, np) -> str:
