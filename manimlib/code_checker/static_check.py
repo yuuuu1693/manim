@@ -33,11 +33,25 @@ def check_code(source: str) -> list[Diagnostic]:
         return [Diagnostic("scene-class", "error", "未找到 Scene 子类")]
 
     diagnostics: list[Diagnostic] = []
+    usage_diagnostics: list[Diagnostic] = []
+    scene_names: set[str] = set()
     for scene in scenes:
-        if not any(
-            isinstance(node, ast.FunctionDef) and node.name == "construct"
-            for node in scene.body
-        ):
+        if scene.name in scene_names:
+            diagnostics.append(
+                Diagnostic(
+                    "duplicate-scene-name", "error",
+                    f"场景类 {scene.name} 重复定义，后一个定义会覆盖前一个",
+                    scene.lineno, scene.col_offset + 1,
+                    "为每个 Scene 使用唯一类名",
+                )
+            )
+        scene_names.add(scene.name)
+        construct = next(
+            (node for node in scene.body
+             if isinstance(node, ast.FunctionDef) and node.name == "construct"),
+            None,
+        )
+        if construct is None:
             diagnostics.append(
                 Diagnostic(
                     "construct-method",
@@ -47,9 +61,57 @@ def check_code(source: str) -> list[Diagnostic]:
                     scene.col_offset + 1,
                 )
             )
+        elif not construct.body or all(isinstance(node, ast.Pass) for node in construct.body):
+            diagnostics.append(
+                Diagnostic(
+                    "empty-construct", "warning",
+                    f"场景类 {scene.name} 的 construct 方法没有场景内容",
+                    construct.lineno, construct.col_offset + 1,
+                    "创建 Mobject，并使用 self.add 或 self.play 将其显示到场景中",
+                )
+            )
+        else:
+            usage_diagnostics.extend(_scene_usage_diagnostics(construct))
     diagnostics.extend(_RuleVisitor().run(tree))
     diagnostics.extend(_scope_diagnostics(tree))
+    diagnostics.extend(usage_diagnostics)
     return diagnostics
+
+
+def _scene_usage_diagnostics(construct: ast.FunctionDef) -> list[Diagnostic]:
+    """Report obvious Mobjects that are created but never shown or animated."""
+    constructors = {
+        "Circle", "Square", "Rectangle", "Triangle", "Polygon", "Ellipse",
+        "Dot", "Line", "Arrow", "Text", "Tex", "Annulus", "Axes",
+        "VGroup", "VGroup3D", "Cube", "Sphere", "Surface",
+    }
+    created: dict[str, ast.Name] = {}
+    displayed: set[str] = set()
+    for node in ast.walk(construct):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            constructor = _name(node.value.func).split(".")[-1]
+            if constructor in constructors:
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        created[target.id] = target
+        if isinstance(node, ast.Call) and _name(node.func) in {"self.add", "self.play"}:
+            displayed.update(
+                child.id
+                for argument in node.args
+                for child in ast.walk(argument)
+                if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Load)
+            )
+    return [
+        Diagnostic(
+            "object-not-displayed", "warning",
+            f"对象 {name} 已创建但没有加入场景或用于动画",
+            node.lineno, node.col_offset + 1,
+            f"使用 self.add({name}) 或 self.play(ShowCreation({name})) 显示该对象",
+            name,
+        )
+        for name, node in created.items()
+        if name not in displayed
+    ]
 
 
 def detect_scene_names(source: str) -> list[str]:

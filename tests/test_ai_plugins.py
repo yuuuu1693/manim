@@ -18,6 +18,7 @@ from manimlib.code_checker import apply_safe_fixes, check_code, detect_scene_nam
 from manimlib.gui.render_controller import (
     RenderRequest,
     build_render_args,
+    check_render_environment,
     get_preview_output_path,
     classify_render_failure,
     parse_render_progress,
@@ -271,6 +272,25 @@ class UnsafeScene(Scene):
         self.assertIn("Square().set_color(BLUE).move_to(RIGHT)", source)
         self.assertIn("circle_1.animate.shift(UP), run_time=2", source)
 
+    def test_exact_coordinates_dimensions_and_rotation(self):
+        spec = parse_prompt(
+            "在坐标(2,-1)画一个半径为1.5的红色圆，"
+            "在位置（-2，1）画一个宽4高2旋转30度的蓝色矩形"
+        )
+        self.assertEqual(spec.objects[0].properties["position"], (2.0, -1.0))
+        self.assertEqual(spec.objects[0].properties["width"], 3.0)
+        self.assertEqual(spec.objects[1].properties["position"], (-2.0, 1.0))
+        self.assertEqual(spec.objects[1].properties["width"], 4.0)
+        self.assertEqual(spec.objects[1].properties["height"], 2.0)
+        source = generate_code(spec)
+        self.assertIn(".set_width(3).move_to(np.array([2, -1, 0]))", source)
+        self.assertIn(".set_width(4).set_height(2).move_to(np.array([-2, 1, 0])).rotate(30 * DEGREES)", source)
+        self.assertNotIn("self.play(Rotate(rectangle_1))", source)
+        self.assertEqual(check_code(source), [])
+
+        action_source = generate_code(parse_prompt("创建一个圆，让圆旋转45度"))
+        self.assertIn("Rotate(circle_1, angle=45 * DEGREES)", action_source)
+
     def test_text_and_color_change(self):
         source = generate_code(
             parse_prompt('创建文字“你好 Manim”，让文字变为绿色持续1.5秒')
@@ -336,6 +356,22 @@ class InvalidScene(Scene):
         rules = {item.rule for item in diagnostics}
         self.assertIn("transform-arguments", rules)
         self.assertIn("none-binary-operation", rules)
+
+    def test_checker_reports_empty_scene_duplicate_name_and_hidden_object(self):
+        source = """from manimlib import *
+
+class Demo(Scene):
+    def construct(self):
+        pass
+
+class Demo(Scene):
+    def construct(self):
+        circle = Circle()
+"""
+        rules = {item.rule for item in check_code(source)}
+        self.assertIn("empty-construct", rules)
+        self.assertIn("duplicate-scene-name", rules)
+        self.assertIn("object-not-displayed", rules)
 
     def test_checker_reports_scope_errors_and_unused_parameters(self):
         source = """from manimlib import *
@@ -445,6 +481,14 @@ class AmbiguousScene(Scene):
             script.write_text("", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "场景类名称无效"):
                 RenderRequest(script, "bad scene", Path(sys.executable))
+
+    def test_render_environment_preflight_accepts_project_interpreter(self):
+        issues = check_render_environment(
+            sys.executable,
+            Path(__file__).resolve().parents[1],
+            "保存最终帧",
+        )
+        self.assertEqual(issues, [])
 
     def test_scene_detection_and_render_modes(self):
         source = """from manimlib import *

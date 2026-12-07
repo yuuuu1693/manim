@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import json
 import os
+import difflib
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QSettings, QTimer, QUrl
@@ -32,6 +33,7 @@ from manimlib.gui.log_panel import LogPanel
 from manimlib.gui.preview_widget import PreviewWidget
 from manimlib.gui.render_controller import (
     build_render_args,
+    check_render_environment,
     classify_render_failure,
     get_preview_output_path,
     parse_render_progress,
@@ -325,11 +327,37 @@ class MainWindow(QMainWindow):
         return diagnostics
 
     def repair_source(self) -> None:
-        result = apply_safe_fixes(self.source_edit.toPlainText())
+        original = self.source_edit.toPlainText()
+        result = apply_safe_fixes(original)
         if not result.applied:
             self.log_panel.write("没有可安全自动修复的问题")
             self.check_source()
             return
+
+        if self.isVisible():
+            diff = "".join(
+                difflib.unified_diff(
+                    original.splitlines(keepends=True),
+                    result.source.splitlines(keepends=True),
+                    fromfile="修复前",
+                    tofile="修复后",
+                )
+            )
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("确认安全修复")
+            dialog.setIcon(QMessageBox.Icon.Question)
+            dialog.setText(f"检测到 {len(result.applied)} 项可安全修复的问题，是否应用？")
+            dialog.setInformativeText(
+                f"修复后仍有 {len(result.remaining)} 项诊断；应用后可使用 Ctrl+Z 撤销。"
+            )
+            dialog.setDetailedText(diff or "没有文本差异")
+            dialog.setStandardButtons(
+                QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel
+            )
+            dialog.setDefaultButton(QMessageBox.StandardButton.Apply)
+            if dialog.exec() != QMessageBox.StandardButton.Apply:
+                self.log_panel.write("已取消安全修复")
+                return
 
         cursor = self.source_edit.textCursor()
         cursor.beginEditBlock()
@@ -371,6 +399,17 @@ class MainWindow(QMainWindow):
         if not python_path.is_file():
             QMessageBox.warning(self, "Python 解释器无效", f"文件不存在：{python_path}")
             return
+        environment_issues = check_render_environment(
+            python_path,
+            self.project_root,
+            self.mode_combo.currentText(),
+        )
+        if environment_issues:
+            message = "\n".join(f"• {item}" for item in environment_issues)
+            QMessageBox.warning(self, "渲染环境检查未通过", message)
+            self.log_panel.write(f"[PREFLIGHT] {message}")
+            return
+        self.log_panel.write("渲染环境检查通过")
         try:
             self.generated_file.parent.mkdir(parents=True, exist_ok=True)
             self.generated_file.write_text(source + "\n", encoding="utf-8")

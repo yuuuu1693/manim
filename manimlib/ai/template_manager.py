@@ -55,9 +55,16 @@ def render_object(obj: SceneObject) -> str:
     width = obj.properties.get("width")
     if width is not None:
         expression += f".set_width({_bounded_number(width, 'width', 0.05, 20):g})"
+    height = obj.properties.get("height")
+    if height is not None:
+        expression += f".set_height({_bounded_number(height, 'height', 0.05, 20):g})"
     position = obj.properties.get("position")
     if position is not None:
         expression += f".move_to({_position_expression(position)})"
+    rotation = obj.properties.get("rotation_degrees")
+    if rotation is not None:
+        degrees = _bounded_number(rotation, "rotation_degrees", -3600, 3600)
+        expression += f".rotate({degrees:g} * DEGREES)"
     return f"        {obj.name} = {expression}"
 
 
@@ -111,8 +118,14 @@ def render_action(action_type: str, target: str | None, parameters: dict[str, ob
         return _play(f"{target}.animate.shift({vector})", parameters)
     if action_type == "rotate":
         axis = parameters.get("axis")
-        suffix = "" if axis is None else f", axis={_constant(axis, 'axis')}"
-        return _play(f"Rotate({target}{suffix})", parameters)
+        angle = parameters.get("angle_degrees")
+        arguments = [target]
+        if angle is not None:
+            degrees = _bounded_number(angle, "angle_degrees", -3600, 3600)
+            arguments.append(f"angle={degrees:g} * DEGREES")
+        if axis is not None:
+            arguments.append(f"axis={_constant(axis, 'axis')}")
+        return _play(f"Rotate({', '.join(arguments)})", parameters)
     if action_type == "scale":
         factor = _positive_number(parameters.get("factor", 1), "factor")
         return _play(f"{target}.animate.scale({factor:g})", parameters)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import re
@@ -101,6 +102,52 @@ def build_render_args(mode: str, quality: str) -> list[str]:
     if mode == "导出视频":
         return ["-w", quality_flag]
     raise ValueError(f"未知渲染模式：{mode}")
+
+
+def check_render_environment(
+    python: str | Path,
+    project_root: str | Path,
+    mode: str,
+    timeout: float = 8,
+) -> list[str]:
+    """Return actionable blocking issues before starting an expensive render."""
+    python_path = Path(python).expanduser()
+    root = Path(project_root).resolve()
+    if not python_path.is_file():
+        return [f"Python 解释器不存在：{python_path}"]
+    try:
+        result = subprocess.run(
+            [
+                str(python_path.resolve()),
+                "-c",
+                "import importlib.util, sys; "
+                "assert importlib.util.find_spec('manimlib') is not None; "
+                "print(sys.executable)",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"无法启动所选 Python 解释器：{exc}"]
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        summary = detail[-1] if detail else "未知导入错误"
+        return [f"所选 Python 无法导入 manimlib：{summary}"]
+    if mode == "导出视频" and shutil.which("ffmpeg") is None:
+        return ["导出视频需要 FFmpeg，但当前 PATH 中未找到 ffmpeg。"]
+    try:
+        generated = root / "generated"
+        generated.mkdir(parents=True, exist_ok=True)
+        if not os.access(generated, os.W_OK):
+            return [f"生成目录不可写：{generated}"]
+    except OSError as exc:
+        return [f"无法创建生成目录：{exc}"]
+    return []
 
 
 def get_preview_output_path(

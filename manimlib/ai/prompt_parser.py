@@ -93,9 +93,9 @@ def parse_prompt(text: str) -> SceneSpec:
 
     counters: dict[str, int] = {}
     objects: list[SceneObject] = []
-    for position, object_type in matches:
+    for match_index, (position, object_type) in enumerate(matches):
         counters[object_type] = counters.get(object_type, 0) + 1
-        context = declaration_text[max(0, position - 12):position]
+        context = _object_context(declaration_text, position)
         properties: dict[str, object] = {}
         color = _last_mapping_value(context, COLORS)
         scene_position = _last_mapping_value(context, POSITIONS)
@@ -103,6 +103,13 @@ def parse_prompt(text: str) -> SceneSpec:
             properties["color"] = color
         if scene_position:
             properties["position"] = scene_position
+        coordinate = _parse_coordinate(context)
+        if coordinate is not None:
+            properties["position"] = coordinate
+        properties.update(_parse_dimensions(context, object_type))
+        angle = _parse_angle(context)
+        if angle is not None:
+            properties["rotation_degrees"] = angle
         if object_type == "text":
             match = next(item for item in text_matches if item.start() == position)
             properties["content"] = match.group(1)
@@ -169,8 +176,14 @@ def parse_prompt(text: str) -> SceneSpec:
         if duration is not None:
             parameters["duration"] = duration
         actions.append(ActionSpec("move", target, parameters))
-    if "旋转" in text:
+    if "旋转" in text and not re.search(
+        r"旋转(?:角度)?(?:为|是)?\s*-?\d+(?:\.\d+)?\s*度的",
+        text,
+    ):
         parameters = {"duration": duration} if duration is not None else {}
+        action_angle = _parse_angle(action_text)
+        if action_angle is not None:
+            parameters["angle_degrees"] = action_angle
         if next((obj for obj in objects if obj.name == target), None) and next(
             obj for obj in objects if obj.name == target
         ).type == "pyramid":
@@ -211,6 +224,23 @@ def _last_mapping_value(text: str, mapping: dict[str, str]) -> str | None:
         if key in text
     ]
     return max(matches, default=(-1, None))[1]
+
+
+def _object_context(text: str, position: int) -> str:
+    """Return the clause containing one object so neighbour properties do not leak."""
+    boundaries = [-1]
+    depth = 0
+    for index, char in enumerate(text):
+        if char in "（(":
+            depth += 1
+        elif char in "）)":
+            depth = max(0, depth - 1)
+        elif depth == 0 and char in "，,、；;和":
+            boundaries.append(index)
+    boundaries.append(len(text))
+    start = max(item for item in boundaries if item < position) + 1
+    end = min(item for item in boundaries if item > position)
+    return text[start:end]
 
 
 def _resolve_target(text: str, objects: list[SceneObject]) -> str:
@@ -293,6 +323,57 @@ def _apply_geometric_relationships(
 def _parse_duration(text: str) -> float | None:
     match = re.search(r"(?:持续|用时|用)\s*(\d+(?:\.\d+)?)\s*秒", text)
     return float(match.group(1)) if match else None
+
+
+def _parse_coordinate(text: str) -> tuple[float, float] | None:
+    match = re.search(
+        r"(?:坐标|位置)?\s*[（(]\s*(-?\d+(?:\.\d+)?)\s*[,，]\s*"
+        r"(-?\d+(?:\.\d+)?)\s*[)）]",
+        text,
+    )
+    if not match:
+        return None
+    coordinate = (float(match.group(1)), float(match.group(2)))
+    if any(abs(value) > 20 for value in coordinate):
+        raise ValueError("图形坐标必须在 -20 到 20 之间")
+    return coordinate
+
+
+def _parse_dimensions(text: str, object_type: str) -> dict[str, float]:
+    properties: dict[str, float] = {}
+
+    def number(pattern: str) -> float | None:
+        match = re.search(pattern, text)
+        if not match:
+            return None
+        value = float(match.group(1))
+        if not 0.05 <= value <= 20:
+            raise ValueError("图形尺寸必须在 0.05 到 20 之间")
+        return value
+
+    radius = number(r"半径(?:为|是|=)?\s*(\d+(?:\.\d+)?)")
+    side = number(r"边长(?:为|是|=)?\s*(\d+(?:\.\d+)?)")
+    width = number(r"宽(?:度)?(?:为|是|=)?\s*(\d+(?:\.\d+)?)")
+    height = number(r"高(?:度)?(?:为|是|=)?\s*(\d+(?:\.\d+)?)")
+    if radius is not None and object_type in {"circle", "annulus"}:
+        properties["width"] = radius * 2
+    if side is not None and object_type == "square":
+        properties["width"] = side
+    if width is not None:
+        properties["width"] = width
+    if height is not None and object_type in {"rectangle", "ellipse"}:
+        properties["height"] = height
+    return properties
+
+
+def _parse_angle(text: str) -> float | None:
+    match = re.search(r"(?:旋转|倾斜)(?:角度)?(?:为|是)?\s*(-?\d+(?:\.\d+)?)\s*度", text)
+    if not match:
+        return None
+    angle = float(match.group(1))
+    if abs(angle) > 3600:
+        raise ValueError("旋转角度绝对值不能超过 3600 度")
+    return angle
 
 
 def _parse_movement_direction(text: str) -> str:
