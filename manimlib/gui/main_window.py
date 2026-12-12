@@ -34,6 +34,7 @@ from manimlib.ai import (
 )
 from manimlib.code_checker import apply_safe_fixes, check_code, detect_scene_names
 from manimlib.gui.generation_worker import GenerationWorker
+from manimlib.gui.ai_repair_worker import AIRepairWorker
 from manimlib.gui.ai_settings_dialog import AISettingsDialog
 from manimlib.gui.log_panel import LogPanel
 from manimlib.gui.preview_widget import PreviewWidget
@@ -64,6 +65,8 @@ class MainWindow(QMainWindow):
         self.history: list[str] = []
         self.ai_environ: dict[str, str] = {}
         self.generation_worker: GenerationWorker | None = None
+        self.ai_repair_worker: AIRepairWorker | None = None
+        self.ai_repair_original = ""
         self.pending_preview_path: Path | None = None
         self.render_output_buffer = ""
         self.render_timed_out = False
@@ -108,6 +111,9 @@ class MainWindow(QMainWindow):
         check_button.clicked.connect(self.check_source)
         fix_button = QPushButton("安全修复")
         fix_button.clicked.connect(self.repair_source)
+        self.ai_repair_button = QPushButton("AI 修复")
+        self.ai_repair_button.setToolTip("让大模型结合检查结果和渲染错误修复当前代码")
+        self.ai_repair_button.clicked.connect(self.repair_source_with_ai)
         open_button = QPushButton("打开代码")
         open_button.clicked.connect(self.open_source)
         export_button = QPushButton("导出源码")
@@ -121,6 +127,7 @@ class MainWindow(QMainWindow):
         buttons.addWidget(image_button)
         buttons.addWidget(check_button)
         buttons.addWidget(fix_button)
+        buttons.addWidget(self.ai_repair_button)
         buttons.addWidget(open_button)
         buttons.addWidget(export_button)
         buttons.addWidget(self.render_button)
@@ -375,6 +382,83 @@ class MainWindow(QMainWindow):
             self.log_panel.write(f"[FIXED] 第 {fix.line} 行 {fix.rule}: {fix.message}")
         self.log_panel.write("安全修复完成；可使用 Ctrl+Z 撤销")
         self.check_source()
+
+    def repair_source_with_ai(self) -> None:
+        if self.ai_repair_worker is not None and self.ai_repair_worker.isRunning():
+            self.log_panel.write("AI 修复任务正在运行")
+            return
+        original = self.source_edit.toPlainText()
+        if not original.strip():
+            QMessageBox.warning(self, "没有代码", "请先生成、打开或输入待修复代码")
+            return
+        diagnostics = check_code(original)
+        diagnostic_text = "\n".join(
+            f"{item.severity} 第{item.line or '?'}行 {item.rule}: {item.message}"
+            for item in diagnostics
+        ) or "静态检查未发现错误，请结合渲染错误检查运行时问题"
+        self.ai_repair_original = original
+        self.ai_repair_worker = AIRepairWorker(
+            original,
+            diagnostic_text,
+            self.render_output_buffer,
+            environ=self._provider_environ(),
+            parent=self,
+        )
+        self.ai_repair_worker.succeeded.connect(self._ai_repair_succeeded)
+        self.ai_repair_worker.failed.connect(self._ai_repair_failed)
+        self.ai_repair_worker.finished.connect(self._ai_repair_finished)
+        self.ai_repair_button.setEnabled(False)
+        self.log_panel.write("正在使用大模型分析并修复当前代码…")
+        self.ai_repair_worker.start()
+
+    def _ai_repair_succeeded(self, repaired: str) -> None:
+        original = self.ai_repair_original
+        if repaired.rstrip() == original.rstrip():
+            self.log_panel.write("AI 检查完成：没有需要修改的内容")
+            self.check_source()
+            return
+        diff = "".join(
+            difflib.unified_diff(
+                original.splitlines(keepends=True),
+                repaired.splitlines(keepends=True),
+                fromfile="AI 修复前",
+                tofile="AI 修复后",
+            )
+        )
+        if self.isVisible():
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("确认 AI 修复")
+            dialog.setIcon(QMessageBox.Icon.Question)
+            dialog.setText("AI 已生成通过安全检查的修复代码，是否应用？")
+            dialog.setInformativeText("应用后将自动重新检查；可使用 Ctrl+Z 撤销。")
+            dialog.setDetailedText(diff or "没有文本差异")
+            dialog.setStandardButtons(
+                QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel
+            )
+            dialog.setDefaultButton(QMessageBox.StandardButton.Apply)
+            if dialog.exec() != QMessageBox.StandardButton.Apply:
+                self.log_panel.write("已取消 AI 修复")
+                return
+        cursor = self.source_edit.textCursor()
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(repaired)
+        cursor.endEditBlock()
+        self.source_edit.setTextCursor(cursor)
+        self.log_panel.write("AI 修复已应用；可使用 Ctrl+Z 撤销")
+        self.check_source()
+
+    def _ai_repair_failed(self, message: str) -> None:
+        QMessageBox.warning(self, "AI 修复失败", message)
+        self.log_panel.write(f"AI 修复失败：{message}")
+
+    def _ai_repair_finished(self) -> None:
+        worker = self.ai_repair_worker
+        self.ai_repair_worker = None
+        self.ai_repair_original = ""
+        self.ai_repair_button.setEnabled(True)
+        if worker is not None:
+            worker.deleteLater()
 
     def _refresh_scene_names(self, source: str) -> None:
         current = self.scene_combo.currentText()
@@ -640,6 +724,10 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self.generation_worker is not None and self.generation_worker.isRunning():
             QMessageBox.information(self, "代码生成", "代码正在生成，请等待任务完成后关闭")
+            event.ignore()
+            return
+        if self.ai_repair_worker is not None and self.ai_repair_worker.isRunning():
+            QMessageBox.information(self, "AI 修复", "代码正在修复，请等待任务完成后关闭")
             event.ignore()
             return
         if self.render_process.state() != QProcess.ProcessState.NotRunning:

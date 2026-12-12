@@ -13,6 +13,7 @@ from manimlib.ai.provider import (
     ProviderConfig,
     ProviderError,
     generate_scene_source,
+    repair_scene_source,
     validate_generated_source,
 )
 
@@ -29,6 +30,7 @@ __all__ = [
     "ProviderError",
     "generate_code",
     "generate_scene_source",
+    "repair_scene_source",
     "parse_image",
     "parse_prompt",
     "validate_generated_source",

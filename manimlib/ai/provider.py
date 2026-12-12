@@ -264,6 +264,70 @@ def validate_generated_source(raw_source: str) -> str:
     return source
 
 
+def repair_scene_source(
+    source: str,
+    *,
+    diagnostics: str = "",
+    render_error: str = "",
+    provider: SceneCodeProvider | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Repair existing ManimGL source with a configured model and validate it."""
+    source = source.strip()
+    if not source:
+        raise ProviderError("没有可修复的代码")
+    if len(source) > MAX_REPAIR_SOURCE_LENGTH:
+        raise ProviderError(f"待修复代码不能超过 {MAX_REPAIR_SOURCE_LENGTH} 个字符")
+
+    active_provider = provider
+    if active_provider is None:
+        config = ProviderConfig.from_env(environ)
+        if config is not None:
+            active_provider = OpenAICompatibleProvider(config)
+    if active_provider is None:
+        raise ProviderError("未配置大模型：请先在 AI 配置中填写并测试 API 密钥")
+
+    prompt = _build_source_repair_prompt(source, diagnostics, render_error)
+    first = active_provider.generate(prompt)
+    try:
+        return validate_generated_source(first)
+    except ProviderError as first_error:
+        retry_prompt = _build_repair_prompt(
+            "修复用户提供的现有 ManimGL 场景代码",
+            first,
+            first_error,
+        )
+        second = active_provider.generate(retry_prompt)
+        try:
+            return validate_generated_source(second)
+        except ProviderError as second_error:
+            raise ProviderError(
+                f"AI 修复结果仍未通过安全检查：{second_error}"
+            ) from second_error
+
+
+def _build_source_repair_prompt(
+    source: str,
+    diagnostics: str,
+    render_error: str,
+) -> str:
+    diagnostics = diagnostics.strip()[:6_000] or "未提供静态诊断"
+    render_error = render_error.strip()[-6_000:] or "未提供渲染错误"
+    return f"""请修复下面的 ManimGL Python 场景代码，并只返回完整、可直接运行的 Python 代码。
+保持原场景意图、对象、颜色、坐标和动画顺序；只修改确有必要的部分。
+禁止文件读写、网络访问、系统命令、动态执行和用户输入。
+
+静态检查结果：
+{diagnostics}
+
+最近一次渲染错误：
+{render_error}
+
+待修复代码：
+{source}
+"""
+
+
 def _generate_locally(prompt: str) -> str:
     return generate_code(parse_prompt(prompt))
 

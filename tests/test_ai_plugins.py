@@ -11,6 +11,7 @@ from manimlib.ai import (
     ProviderError,
     generate_code,
     generate_scene_source,
+    repair_scene_source,
     parse_image,
     parse_prompt,
 )
@@ -27,6 +28,40 @@ from manimlib.gui.render_controller import (
 
 
 class AIPluginTests(unittest.TestCase):
+    def test_ai_repairs_existing_scene_and_includes_diagnostics(self):
+        class RepairProvider:
+            def __init__(self):
+                self.prompts = []
+
+            def generate(self, prompt):
+                self.prompts.append(prompt)
+                return """from manimlib import *
+
+class DemoScene(Scene):
+    def construct(self):
+        circle = Circle()
+        self.add(circle)
+        self.wait(1)
+"""
+
+        provider = RepairProvider()
+        source = """from manimlib import *
+class DemoScene(Scene):
+    def construct(self):
+        circle = Circle()
+        self.add(circel)
+"""
+        repaired = repair_scene_source(
+            source,
+            diagnostics="undefined-variable: circel 未定义",
+            render_error="NameError: circel",
+            provider=provider,
+        )
+        self.assertIn("self.add(circle)", repaired)
+        self.assertIn("undefined-variable", provider.prompts[0])
+        self.assertIn("NameError: circel", provider.prompts[0])
+        self.assertIn("待修复代码", provider.prompts[0])
+
     def test_provider_parses_openai_compatible_response(self):
         captured = {}
 

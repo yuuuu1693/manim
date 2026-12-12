@@ -41,6 +41,18 @@ class DemoScene(Scene):
             window.source_edit.document().setModified(False)
             window.close()
 
+    def test_ai_repair_button_is_available(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = QSettings(
+                str(Path(directory, "settings.ini")),
+                QSettings.Format.IniFormat,
+            )
+            window = MainWindow(settings=settings)
+            self.assertEqual(window.ai_repair_button.text(), "AI 修复")
+            self.assertIn("大模型", window.ai_repair_button.toolTip())
+            window.source_edit.document().setModified(False)
+            window.close()
+
     def test_local_generation_runs_in_background_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = QSettings(

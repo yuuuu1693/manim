@@ -99,6 +99,14 @@ The **安全修复** action can correct a unique, high-confidence local-variable
 and replace an empty `self.play()` with `pass`; all edits remain undoable with
 Ctrl+Z. Ambiguous or semantic changes are deliberately left for manual review.
 
+The separate **AI 修复** action sends the current editor source, static
+diagnostics, and the most recent render output to the configured model only
+when the user explicitly clicks it. Model repairs run in a background thread,
+must pass the same syntax, Scene, import, dangerous-call, and static-error
+validation gates as generated code, and are shown as a diff before the user
+chooses whether to apply them. Applied AI repairs are also undoable with Ctrl+Z.
+The API key and source are never written to the settings file by this workflow.
+
 ## Current limitations
 
 - Offline generation supports a deterministic subset; broader requests require
