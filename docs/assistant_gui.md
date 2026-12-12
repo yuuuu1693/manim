@@ -20,13 +20,15 @@ To enable any OpenAI-compatible chat-completions endpoint, set environment
 variables before launching the GUI (never commit API keys to the repository):
 
     $env:MANIM_AI_API_KEY="your-api-key"
-    $env:MANIM_AI_MODEL="glm-5.3"
-    $env:MANIM_AI_BASE_URL="https://api.lkeap.cloud.tencent.com/plan/v3"
-    $env:MANIM_AI_TIMEOUT="20"
+    $env:MANIM_AI_MODEL="glm-5.4"
+    $env:MANIM_AI_BASE_URL="https://tokenhub.tencentmaas.com/v1"
+    $env:MANIM_AI_TIMEOUT="60"
 
 Alternatively, click **AI 配置** in the application. The API address, model,
 and timeout are saved for later launches. The API key uses a masked field and
 is kept in memory only for the current launch; it is never written to QSettings.
+Use **测试连接** before saving. Copy the full API key from the provider's call
+example; the masked key shown in a key list cannot authenticate requests.
 
 Use **本地规则** to force deterministic offline generation or **大模型** to
 require the configured provider. Provider output is accepted only after syntax,

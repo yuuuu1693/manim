@@ -29,6 +29,13 @@ JSON 顶层必须包含 objects 和 actions 两个数组。对象格式为 {"nam
 对象 type 只能使用：annulus、arrow、axes、circle、dot、ellipse、function_graph、line、rectangle、square、text、triangle、group、irregular_triangle、pyramid。
 动作 type 只能使用：create、fade_in、fade_out、move、rotate、scale、set_color、wait。
 名称必须是合法且唯一的 Python 标识符；除 wait 外的动作必须引用已定义对象。不能输出 Python 代码。
+属性和参数规则：
+- 坐标必须写成 "position":[x,y,0]，不能省略用户明确给出的坐标。
+- function_graph 必须包含 "axes":"坐标轴对象名" 和非空 "expression":"sin(x)"；表达式不要写 y=。
+- 颜色使用英文 Manim 常量名，例如 RED、BLUE、YELLOW。
+- rotate 使用 "angle_degrees":45；move 使用 "direction":"RIGHT" 和 "distance":1。
+- 多个对象整体运动时，在这些成员之后创建 group 对象，写 "members":["成员1","成员2"]，并把动作 target 指向该 group。
+- 文字对象用 type=text 和 "content":"文字内容"。
 """
 
 FORBIDDEN_IMPORT_ROOTS = {
@@ -41,6 +48,9 @@ FORBIDDEN_CALL_ROOTS = FORBIDDEN_IMPORT_ROOTS | {
 }
 ALLOWED_IMPORT_ROOTS = {"manimlib", "math", "numpy"}
 MAX_REPAIR_SOURCE_LENGTH = 20_000
+DEFAULT_PROVIDER_BASE_URL = "https://tokenhub.tencentmaas.com/v1"
+DEFAULT_PROVIDER_MODEL = "glm-5.4"
+DEFAULT_PROVIDER_TIMEOUT = "60"
 
 
 class SceneCodeProvider(Protocol):
@@ -68,14 +78,14 @@ class ProviderConfig:
     ) -> ProviderConfig | None:
         values = os.environ if environ is None else environ
         api_key = values.get("MANIM_AI_API_KEY", "").strip()
-        model = values.get("MANIM_AI_MODEL", "").strip()
+        model = values.get("MANIM_AI_MODEL", DEFAULT_PROVIDER_MODEL).strip()
         if not api_key or not model:
             return None
         base_url = values.get(
-            "MANIM_AI_BASE_URL", "https://api.openai.com/v1"
+            "MANIM_AI_BASE_URL", DEFAULT_PROVIDER_BASE_URL
         ).strip()
         try:
-            timeout = float(values.get("MANIM_AI_TIMEOUT", "20"))
+            timeout = float(values.get("MANIM_AI_TIMEOUT", DEFAULT_PROVIDER_TIMEOUT))
         except ValueError as exc:
             raise ProviderError("MANIM_AI_TIMEOUT 必须是数字") from exc
         if not base_url.startswith(("https://", "http://")):
@@ -101,15 +111,29 @@ class OpenAICompatibleProvider:
         return self._request(prompt, SYSTEM_PROMPT)
 
     def generate_spec(self, prompt: str) -> SceneSpec:
-        raw = self._request(prompt, SCENE_SPEC_SYSTEM_PROMPT)
-        try:
-            data = json.loads(_strip_json_fence(raw))
-            spec = SceneSpec.from_dict(data)
-        except (json.JSONDecodeError, ValueError, TypeError) as exc:
-            raise ProviderError(f"模型返回的 SceneSpec 无效：{exc}", "invalid_response") from exc
-        if not spec.objects:
-            raise ProviderError("模型返回的 SceneSpec 没有场景对象", "invalid_response")
-        return spec
+        request_prompt = prompt
+        last_error: Exception | None = None
+        for attempt in range(2):
+            raw = self._request(request_prompt, SCENE_SPEC_SYSTEM_PROMPT)
+            try:
+                data = json.loads(_strip_json_fence(raw))
+                spec = SceneSpec.from_dict(data)
+                if not spec.objects:
+                    raise ValueError("SceneSpec 没有场景对象")
+                # Rendering here validates expressions, constants and numeric
+                # ranges before invalid source reaches the editor.
+                generate_code(spec)
+                return spec
+            except (json.JSONDecodeError, ValueError, TypeError) as exc:
+                last_error = exc
+                if attempt == 0:
+                    request_prompt = (
+                        f"{prompt}\n\n上一次返回未通过校验：{exc}。"
+                        "请严格按系统规则修正，并重新返回完整 JSON。"
+                    )
+        raise ProviderError(
+            f"模型返回的 SceneSpec 无效：{last_error}", "invalid_response"
+        ) from last_error
 
     def _request(self, prompt: str, system_prompt: str) -> str:
         prompt = prompt.strip()
@@ -144,7 +168,11 @@ class OpenAICompatibleProvider:
             content = response["choices"][0]["message"]["content"]
         except HTTPError as exc:
             if exc.code in {401, 403}:
-                raise ProviderError("API 密钥无效、无权限或套餐未开通", "authentication") from exc
+                raise ProviderError(
+                    "API 密钥无效或无权访问该模型；请从调用示例复制完整密钥，"
+                    "不要使用列表中的 sk-**** 隐藏文本",
+                    "authentication",
+                ) from exc
             if exc.code == 429:
                 raise ProviderError("模型请求过于频繁或套餐额度不足", "rate_limit") from exc
             if exc.code == 400:

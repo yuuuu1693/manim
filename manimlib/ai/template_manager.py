@@ -179,8 +179,11 @@ def _play(expression: str, parameters: dict[str, object]) -> str:
 
 
 def _constant(value: object, field_name: str) -> str:
-    constant = str(value)
-    if not constant.isidentifier() or constant.upper() != constant:
+    # Providers commonly return Manim constants in lower case (for example
+    # ``"yellow"``). Normalizing a plain identifier keeps the generated code
+    # compatible while expressions and calls remain rejected.
+    constant = str(value).strip().upper()
+    if not constant.isidentifier():
         raise ValueError(f"Unsafe {field_name} constant: {constant!r}")
     return constant
 
@@ -193,6 +196,8 @@ def _identifier(value: object, field_name: str) -> str:
 
 
 def _safe_expression(value: object) -> str:
+    if value is None:
+        raise ValueError("Function graph requires an expression")
     expression = str(value).strip()
     if not expression:
         raise ValueError("Function graph requires an expression")
@@ -233,6 +238,8 @@ def _safe_expression(value: object) -> str:
                 raise ValueError("Only approved numpy functions are allowed")
             if node.attr not in {"sin", "cos", "tan", "exp", "log", "sqrt"}:
                 raise ValueError(f"Unsupported function: {node.attr!r}")
+        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
+            raise ValueError("Function expression constants must be numbers")
     return expression
 
 

@@ -15,6 +15,7 @@ from manimlib.ai import (
     parse_prompt,
 )
 from manimlib.code_checker import apply_safe_fixes, check_code, detect_scene_names
+from manimlib.ai.models import ActionSpec, SceneObject, SceneSpec
 from manimlib.gui.render_controller import (
     RenderRequest,
     build_render_args,
@@ -78,6 +79,21 @@ class AIPluginTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "额度不足") as caught:
             provider.generate_spec("画一个圆")
         self.assertEqual(caught.exception.code, "rate_limit")
+
+    def test_provider_authentication_error_explains_masked_key(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+
+        def transport(request, timeout):
+            raise HTTPError(request.full_url, 401, "unauthorized", {}, BytesIO())
+
+        provider = OpenAICompatibleProvider(
+            ProviderConfig("https://example.test/v1", "glm-5.4", "sk-****"),
+            transport=transport,
+        )
+        with self.assertRaisesRegex(ProviderError, "完整密钥") as caught:
+            provider.generate_spec("画一个圆")
+        self.assertEqual(caught.exception.code, "authentication")
 
     def test_invalid_provider_code_falls_back_to_local_rules(self):
         class UnsafeProvider:
@@ -298,6 +314,16 @@ class UnsafeScene(Scene):
         self.assertIn('Text("你好 Manim")', source)
         self.assertIn("text_1.animate.set_color(GREEN), run_time=1.5", source)
 
+    def test_provider_style_lowercase_constants_are_normalized(self):
+        spec = SceneSpec(
+            (SceneObject("circle_1", "circle", {"color": "yellow"}),),
+            (ActionSpec("rotate", "circle_1", {"axis": "out"}),),
+        )
+        source = generate_code(spec)
+        self.assertIn("Circle().set_color(YELLOW)", source)
+        self.assertIn("axis=OUT", source)
+        self.assertEqual(check_code(source), [])
+
     def test_extended_shape_templates_generate_valid_code(self):
         source = generate_code(
             parse_prompt("创建一个点、一条直线、一个箭头、一个长方形和一个椭圆")
@@ -451,6 +477,24 @@ class AmbiguousScene(Scene):
     def test_unsafe_function_expression_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported"):
             generate_code(parse_prompt("绘制函数 y=__import__('os') 的图像"))
+
+    def test_missing_function_expression_and_none_lambda_are_rejected(self):
+        spec = SceneSpec(
+            (
+                SceneObject("axes_1", "axes"),
+                SceneObject("graph_1", "function_graph", {"axes": "axes_1"}),
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "requires an expression"):
+            generate_code(spec)
+        diagnostics = check_code(
+            "from manimlib import *\n"
+            "class Bad(Scene):\n"
+            "    def construct(self):\n"
+            "        graph = Axes().get_graph(lambda x: None)\n"
+            "        self.add(graph)\n"
+        )
+        self.assertIn("none-lambda-result", {item.rule for item in diagnostics})
 
     def test_render_request_builds_argument_list_without_shell(self):
         with tempfile.TemporaryDirectory() as directory:

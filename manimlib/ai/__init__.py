@@ -5,6 +5,9 @@ from manimlib.ai.image_parser import parse_image
 from manimlib.ai.models import ActionSpec, SceneObject, SceneSpec
 from manimlib.ai.prompt_parser import parse_prompt
 from manimlib.ai.provider import (
+    DEFAULT_PROVIDER_BASE_URL,
+    DEFAULT_PROVIDER_MODEL,
+    DEFAULT_PROVIDER_TIMEOUT,
     GenerationResult,
     OpenAICompatibleProvider,
     ProviderConfig,
@@ -15,6 +18,9 @@ from manimlib.ai.provider import (
 
 __all__ = [
     "ActionSpec",
+    "DEFAULT_PROVIDER_BASE_URL",
+    "DEFAULT_PROVIDER_MODEL",
+    "DEFAULT_PROVIDER_TIMEOUT",
     "SceneObject",
     "SceneSpec",
     "GenerationResult",

@@ -210,6 +210,20 @@ class _RuleVisitor(ast.NodeVisitor):
             )
         self.generic_visit(node)
 
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        if _is_none(node.body):
+            self.diagnostics.append(
+                Diagnostic(
+                    "none-lambda-result",
+                    "error",
+                    "函数表达式不能返回 None",
+                    node.lineno,
+                    node.col_offset + 1,
+                    "为函数图像提供数值表达式，例如 lambda x: np.sin(x)",
+                )
+            )
+        self.generic_visit(node)
+
 
 def _is_none(node: ast.AST) -> bool:
     return isinstance(node, ast.Constant) and node.value is None

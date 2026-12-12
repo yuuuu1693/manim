@@ -25,7 +25,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from manimlib.ai import generate_code, parse_image
+from manimlib.ai import (
+    DEFAULT_PROVIDER_BASE_URL,
+    DEFAULT_PROVIDER_MODEL,
+    DEFAULT_PROVIDER_TIMEOUT,
+    generate_code,
+    parse_image,
+)
 from manimlib.code_checker import apply_safe_fixes, check_code, detect_scene_names
 from manimlib.gui.generation_worker import GenerationWorker
 from manimlib.gui.ai_settings_dialog import AISettingsDialog
@@ -210,11 +216,11 @@ class MainWindow(QMainWindow):
     def _provider_environ(self) -> dict[str, str]:
         values = {
             "MANIM_AI_BASE_URL": os.environ.get(
-                "MANIM_AI_BASE_URL", "https://api.lkeap.cloud.tencent.com/plan/v3"
+                "MANIM_AI_BASE_URL", DEFAULT_PROVIDER_BASE_URL
             ),
-            "MANIM_AI_MODEL": os.environ.get("MANIM_AI_MODEL", ""),
+            "MANIM_AI_MODEL": os.environ.get("MANIM_AI_MODEL", DEFAULT_PROVIDER_MODEL),
             "MANIM_AI_API_KEY": os.environ.get("MANIM_AI_API_KEY", ""),
-            "MANIM_AI_TIMEOUT": os.environ.get("MANIM_AI_TIMEOUT", "20"),
+            "MANIM_AI_TIMEOUT": os.environ.get("MANIM_AI_TIMEOUT", DEFAULT_PROVIDER_TIMEOUT),
         }
         values.update(self.ai_environ)
         return values
@@ -225,7 +231,7 @@ class MainWindow(QMainWindow):
         )
         self.settings.setValue("ai/model", self.ai_environ.get("MANIM_AI_MODEL", ""))
         self.settings.setValue(
-            "ai/timeout", self.ai_environ.get("MANIM_AI_TIMEOUT", "20")
+            "ai/timeout", self.ai_environ.get("MANIM_AI_TIMEOUT", DEFAULT_PROVIDER_TIMEOUT)
         )
         self.settings.sync()
 
@@ -569,16 +575,20 @@ class MainWindow(QMainWindow):
             "MANIM_AI_BASE_URL": str(
                 self.settings.value(
                     "ai/base_url",
-                    os.environ.get("MANIM_AI_BASE_URL", "https://api.lkeap.cloud.tencent.com/plan/v3"),
+                    os.environ.get("MANIM_AI_BASE_URL", DEFAULT_PROVIDER_BASE_URL),
                 )
             ),
             "MANIM_AI_MODEL": str(
-                self.settings.value("ai/model", os.environ.get("MANIM_AI_MODEL", ""))
+                self.settings.value(
+                    "ai/model", os.environ.get("MANIM_AI_MODEL", DEFAULT_PROVIDER_MODEL)
+                )
             ),
             "MANIM_AI_API_KEY": os.environ.get("MANIM_AI_API_KEY", ""),
             "MANIM_AI_TIMEOUT": str(
                 self.settings.value(
-                    "ai/timeout", os.environ.get("MANIM_AI_TIMEOUT", "20")
+                    "ai/timeout", os.environ.get(
+                        "MANIM_AI_TIMEOUT", DEFAULT_PROVIDER_TIMEOUT
+                    )
                 )
             ),
         }

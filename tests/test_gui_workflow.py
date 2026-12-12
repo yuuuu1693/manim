@@ -83,6 +83,20 @@ class DemoScene(Scene):
             window.source_edit.document().setModified(False)
             window.close()
 
+    def test_ai_settings_use_standard_tokenhub_defaults(self):
+        from manimlib.gui.ai_settings_dialog import AISettingsDialog
+
+        dialog = AISettingsDialog()
+        values = dialog.provider_environ()
+        self.assertEqual(
+            values["MANIM_AI_BASE_URL"],
+            "https://tokenhub.tencentmaas.com/v1",
+        )
+        self.assertEqual(values["MANIM_AI_MODEL"], "glm-5.4")
+        self.assertEqual(values["MANIM_AI_TIMEOUT"], "60")
+        self.assertEqual(dialog.test_button.text(), "测试连接")
+        dialog.close()
+
     def test_render_settings_persist_interpreter_and_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = QSettings(str(Path(directory, "settings.ini")), QSettings.Format.IniFormat)
